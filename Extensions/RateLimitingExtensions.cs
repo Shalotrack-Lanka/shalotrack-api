@@ -58,6 +58,11 @@ public static class RateLimitingExtensions
         // can annoy a stranger; the code is only 6 digits. PhoneChangeService adds per-customer and per-number caps.
         public const string PhoneChangeRequest = "phone_change_request";
         public const string PhoneChangeVerify = "phone_change_verify";
+
+        // Public price list for the marketing website (anonymous, read-only, no customer data). The website's
+        // Cloudflare Worker calls it and caches the answer at the edge, so real traffic is a few calls an hour.
+        // One shared bucket for every caller: it caps the database work an attacker can cause, whatever IPs they use.
+        public const string PublicPrices = "public_prices";
     }
 
     public static IServiceCollection AddShaloTrackRateLimiting(
@@ -217,6 +222,17 @@ public static class RateLimitingExtensions
             // per-phone-number cap (5/hour) on top -- this IP bucket is what stops one attacker
             // from cycling through many numbers, the per-number cap is what stops many IPs
             // (a VPN, a botnet) targeting one number.
+            // Public price list: 60 req / 60 s in ONE bucket shared by all callers (see Policies.PublicPrices).
+            options.AddPolicy(Policies.PublicPrices, httpContext =>
+                RateLimitPartition.GetFixedWindowLimiter("public-prices", _ =>
+                    new FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = 60,
+                        Window = TimeSpan.FromSeconds(60),
+                        QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                        QueueLimit = 0
+                    }));
+
             options.AddPolicy(Policies.OtpRequest, httpContext =>
             {
                 var ip = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
